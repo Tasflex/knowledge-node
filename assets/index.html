@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sovereign Intelligence Node Network</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; height: 100vh; display: flex; overflow: hidden; }
+        
+        /* Sidebar Control Panel */
+        .sidebar { width: 400px; background: #1e293b; border-right: 1px solid #334155; display: flex; flex-direction: column; p: 1.5rem; z-index: 10; padding: 1.5rem; }
+        h2 { font-size: 1.25rem; font-weight: 700; margin-bottom: 1rem; color: #3b82f6; letter-spacing: 0.05em; }
+        textarea { width: 100%; height: 150px; background: #0f172a; color: #f1f5f9; border: 1px solid #475569; padding: 0.75rem; border-radius: 4px; resize: none; margin-bottom: 1rem; font-family: inherit; }
+        textarea:focus { outline: 1px solid #3b82f6; border-color: #3b82f6; }
+        button { background: #3b82f6; color: white; border: none; padding: 0.75rem; border-radius: 4px; cursor: pointer; font-weight: 600; transition: background 0.2s; }
+        button:hover { background: #2563eb; }
+        #status { font-size: 0.875rem; color: #94a3b8; margin-top: 0.5rem; }
+        
+        .node-list-container { flex: 1; overflow-y: auto; margin-top: 1.5rem; border-top: 1px solid #334155; padding-top: 1rem; }
+        .node-item { background: #0f172a; padding: 0.75rem; border: 1px solid #334155; border-radius: 4px; margin-bottom: 0.75rem; font-size: 0.875rem; }
+        .node-item p { color: #cbd5e1; line-height: 1.4; }
+
+        /* Canvas Main Viewport */
+        .canvas-container { flex: 1; position: relative; height: 100%; }
+        canvas { width: 100%; height: 100%; display: block; background: #0b0f19; }
+    </style>
+</head>
+<body>
+
+    <div class="sidebar">
+        <h2>INGESTION STREAM</h2>
+        <textarea id="rawInput" placeholder="Dump raw technical text, articles, or logs here..."></textarea>
+        <div style="display: flex; gap: 0.5rem; margin-bottom: 0.5rem;">
+    <button style="flex: 1;" onclick="ingestData()">PROCESS TEXT</button>
+    <button id="recordBtn" style="background: #ef4444; width: 60px;" onclick="toggleRecording()">🎤</button>
+</div>
+        <p id="status">System idle.</p>
+
+        <div class="node-list-container">
+            <h2 style="font-size: 1rem;">INDEXED VAULT NODES</h2>
+            <div id="nodesContainer"></div>
+        </div>
+        <div class="node-list-container">
+            <h2 style="font-size: 1rem; display: flex; justify-content: space-between; align-items: center;">
+                INDEXED VAULT NODES
+                <button onclick="loadGraph()" style="padding: 0.2rem 0.5rem; font-size: 0.75rem;">RESET</button>
+            </h2>
+            <input type="text" id="searchInput" placeholder="Search the graph..." onkeyup="executeSearch(event)" style="width: 100%; background: #0f172a; color: white; border: 1px solid #475569; padding: 0.5rem; margin-bottom: 1rem; border-radius: 4px;">
+            <div id="nodesContainer"></div>
+        </div>
+        
+</div>
+    </div>
+
+    <div style="background: #1e293b; padding: 1rem; border-radius: 4px; margin-bottom: 1rem; border: 1px solid #334155;">
+    <h3 style="font-size: 0.85rem; margin-top: 0; color: #94a3b8;">PUBLISHING COMPILER</h3>
+    <input type="text" id="bookTitle" placeholder="Volume Title (e.g., As Within Vol 3)" style="width: 100%; background: #0f172a; color: white; border: 1px solid #475569; padding: 0.4rem; margin-bottom: 0.5rem; border-radius: 4px; font-size: 0.8rem;">
+    <input type="text" id="compileTag" placeholder="Filter concept (e.g., sovereignty)" style="width: 100%; background: #0f172a; color: white; border: 1px solid #475569; padding: 0.4rem; margin-bottom: 0.5rem; border-radius: 4px; font-size: 0.8rem;">
+    <button onclick="triggerCompilation()" style="width: 100%; background: #3b82f6; font-size: 0.8rem; padding: 0.5rem;">COMPILE MANUSCRIPT</button>
+
+    <div class="canvas-container">
+        <canvas id="graphCanvas"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('graphCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        let graphData = [];
+        let visualNodes = [];
+        let visualLinks = [];
+        let draggedNode = null;
+
+        // Resize Canvas dynamically
+        function resizeCanvas() {
+            canvas.width = canvas.parentElement.clientWidth;
+            canvas.height = canvas.parentElement.clientHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        async function ingestData() {
+            const text = document.getElementById('rawInput').value;
+            const statusLabel = document.getElementById('status');
+            if(!text.trim()) return;
+            
+            statusLabel.innerText = "Extracting intelligence via Gemini...";
+            
+            try {
+                const response = await fetch('/api/ingest', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ raw_text: text })
+                });
+                
+                if (response.ok) {
+                    statusLabel.innerText = "Vault updated. Syncing visualization...";
+                    document.getElementById('rawInput').value = '';
+                    await loadGraph();
+                } else {
+                    statusLabel.innerText = "Ingestion failed.";
+                }
+            } catch (error) {
+                statusLabel.innerText = "Network pipeline error.";
+            }
+        }
+
+        async function loadGraph() {
+            try {
+                const response = await fetch('/api/nodes');
+                graphData = await response.json();
+                buildNetworkTopology();
+                renderSidebarList();
+            } catch (error) {
+                console.error("Failed syncing nodes from SQLite:", error);
+            }
+        }
+
+        function buildNetworkTopology() {
+            const existingNodesMap = new Map(visualNodes.map(n => [n.id, n]));
+            let newVisualNodes = [];
+            let newVisualLinks = [];
+
+            graphData.forEach(node => {
+                // Core Node definition
+                let coreNode = existingNodesMap.get(node.id) || {
+                    id: node.id,
+                    type: 'core',
+                    label: node.summary.substring(0, 30) + '...',
+                    fullText: node.summary,
+                    x: canvas.width / 2 + (Math.random() - 0.5) * 100,
+                    y: canvas.height / 2 + (Math.random() - 0.5) * 100,
+                    vx: 0, vy: 0,
+                    radius: 12
+                };
+                newVisualNodes.push(coreNode);
+
+                // Entity Nodes definition
+                node.entities.forEach(entity => {
+                    const entityId = `entity-${node.id}-${entity.concept}`;
+                    let entityNode = existingNodesMap.get(entityId) || {
+                        id: entityId,
+                        type: 'entity',
+                        label: entity.concept,
+                        relevance: entity.relevance,
+                        x: coreNode.x + (Math.random() - 0.5) * 50,
+                        y: coreNode.y + (Math.random() - 0.5) * 50,
+                        vx: 0, vy: 0,
+                        radius: 6 + (entity.relevance / 20)
+                    };
+                    newVisualNodes.push(entityNode);
+                    
+                    newVisualLinks.push({
+                        source: coreNode,
+                        target: entityNode,
+                        length: 80 + (100 - entity.relevance)
+                    });
+                });
+            });
+
+            visualNodes = newVisualNodes;
+            visualLinks = newVisualLinks;
+        }
+
+        function renderSidebarList() {
+            const container = document.getElementById('nodesContainer');
+            container.innerHTML = '';
+            graphData.forEach(node => {
+                const div = document.createElement('div');
+                div.className = 'node-item';
+                div.innerHTML = `<p><strong>Node:</strong> ${node.summary}</p>`;
+                container.appendChild(div);
+            });
+            document.getElementById('status').innerText = "System secure. Live topology rendering.";
+        }
+
+        // Physics engine loop execution
+        function updatePhysics() {
+            const kRepulsion = 400; 
+            const kAttraction = 0.04;
+            const damping = 0.85;
+
+            // 1. Particle Repulsion (Inverse square law approximation)
+            for (let i = 0; i < visualNodes.length; i++) {
+                for (let j = i + 1; j < visualNodes.length; j++) {
+                    let n1 = visualNodes[i];
+                    let n2 = visualNodes[j];
+                    let dx = n2.x - n1.x;
+                    let dy = n2.y - n1.y;
+                    let dist = Math.sqrt(dx * dx + dy * dy) || 1;
+
+                    if (dist < 250) {
+                        let force = kRepulsion / (dist * dist);
+                        let fx = force * (dx / dist);
+                        let fy = force * (dy / dist);
+
+                        if (n1 !== draggedNode) { n1.vx -= fx; n1.vy -= fy; }
+                        if (n2 !== draggedNode) { n2.vx += fx; n2.vy += fy; }
+                    }
+                }
+            }
+
+            // 2. Link Attraction (Hooke's Law)
+            visualLinks.forEach(link => {
+                let dx = link.target.x - link.source.x;
+                let dy = link.target.y - link.source.y;
+                let dist = Math.sqrt(dx * dx + dy * dy) || 1;
+                let delta = dist - link.length;
+                let force = delta * kAttraction;
+
+                let fx = force * (dx / dist);
+                let fy = force * (dy / dist);
+
+                if (link.source !== draggedNode) { link.source.vx += fx; link.source.vy += fy; }
+                if (link.target !== draggedNode) { link.target.vx -= fx; link.target.vy -= fy; }
+            });
+
+            // 3. Apply positions and boundary constraints
+            visualNodes.forEach(node => {
+                if (node === draggedNode) return;
+                node.vx *= damping;
+                node.vy *= damping;
+                node.x += node.vx;
+                node.y += node.vy;
+
+                // Restrict to viewport boundaries
+                node.x = Math.max(node.radius, Math.min(canvas.width - node.radius, node.x));
+                node.y = Math.max(node.radius, Math.min(canvas.height - node.radius, node.y));
+            });
+        }
+
+        function drawGraph() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Render Links
+            ctx.strokeStyle = 'rgba(71, 85, 105, 0.4)';
+            ctx.lineWidth = 1;
+            visualLinks.forEach(link => {
+                ctx.beginPath();
+                ctx.moveTo(link.source.x, link.source.y);
+                ctx.lineTo(link.target.x, link.target.y);
+                ctx.stroke();
+            });
+
+            // Render Particles
+            visualNodes.forEach(node => {
+                ctx.beginPath();
+                ctx.arc(node.x, node.y, node.radius, 0, 2 * Math.PI);
+                
+                if (node.type === 'core') {
+                    ctx.fillStyle = '#3b82f6';
+                    ctx.shadowColor = '#3b82f6';
+                } else {
+                    ctx.fillStyle = '#10b981';
+                    ctx.shadowColor = '#10b981';
+                }
+                
+                ctx.shadowBlur = draggedNode === node ? 15 : 0;
+                ctx.fill();
+                ctx.shadowBlur = 0; // Reset canvas state
+
+                // Clear typography engine text overlay details
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = node.type === 'core' ? '11px sans-serif' : '10px sans-serif';
+                ctx.fillText(node.label, node.x + node.radius + 4, node.y + 4);
+            });
+        }
+
+        function animationLoop() {
+            updatePhysics();
+            drawGraph();
+            requestAnimationFrame(animationLoop);
+        }
+
+        // Interactivity bindings
+        canvas.addEventListener('mousedown', e => {
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+
+            for (let node of visualNodes) {
+                let dx = mouseX - node.x;
+                let dy = mouseY - node.y;
+                if (Math.sqrt(dx * dx + dy * dy) < node.radius + 5) {
+                    draggedNode = node;
+                    break;
+                }
+            }
+        });
+
+        canvas.addEventListener('mousemove', e => {
+            if (!draggedNode) return;
+            const rect = canvas.getBoundingClientRect();
+            draggedNode.x = e.clientX - rect.left;
+            draggedNode.y = e.clientY - rect.top;
+        });
+
+        window.addEventListener('mouseup', () => { draggedNode = null; });
+
+        // Bootstrap initialization
+        loadGraph();
+        requestAnimationFrame(animationLoop);
+
+        let mediaRecorder;
+let audioChunks = [];
+let isRecording = false;
+
+async function toggleRecording() {
+    const recordBtn = document.getElementById('recordBtn');
+    const statusLabel = document.getElementById('status');
+
+    if (isRecording) {
+        mediaRecorder.stop();
+        isRecording = false;
+        recordBtn.style.background = '#ef4444'; // Red
+        recordBtn.innerText = '🎤';
+        return;
+    }
+
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+        audioChunks = [];
+
+        mediaRecorder.ondataavailable = e => {
+            if (e.data.size > 0) audioChunks.push(e.data);
+        };
+
+        mediaRecorder.onstop = async () => {
+            statusLabel.innerText = "Processing audio through Rust engine...";
+            const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+            const formData = new FormData();
+            formData.append('audio', audioBlob, 'voice_note.webm');
+
+            try {
+                const response = await fetch('/api/voice-ingest', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                if (response.ok) {
+                    statusLabel.innerText = "Voice node synced to vault.";
+                    await loadGraph();
+                } else {
+                    const errorText = await response.text();
+                    statusLabel.innerText = `Failed: ${errorText}`;
+                    console.error("Backend response:", errorText);
+                }
+            } catch (error) {
+                statusLabel.innerText = "Network pipeline error.";
+            }
+            
+            // Release microphone
+            stream.getTracks().forEach(track => track.stop());
+        };
+
+        mediaRecorder.start();
+        isRecording = true;
+        recordBtn.style.background = '#10b981'; // Green
+        recordBtn.innerText = '⏹';
+        statusLabel.innerText = "Recording... Speak your thoughts.";
+    } catch (err) {
+        statusLabel.innerText = "Microphone access denied.";
+    }
+}
+
+async function executeSearch(event) {
+            const query = event.target.value.trim();
+            const statusLabel = document.getElementById('status');
+            
+            if (query.length === 0) {
+                return loadGraph();
+            }
+
+            // Simple debounce to prevent spamming the Rust backend on every single keystroke
+            if (window.searchTimeout) clearTimeout(window.searchTimeout);
+            
+            window.searchTimeout = setTimeout(async () => {
+                statusLabel.innerText = "Querying FTS5 index...";
+                try {
+                    const response = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
+                    if (response.ok) {
+                        graphData = await response.json();
+                        buildNetworkTopology();
+                        renderSidebarList();
+                        statusLabel.innerText = `Found ${graphData.length} nodes for query.`;
+                    }
+                } catch (error) {
+                    console.error("Search pipeline failed", error);
+                }
+            }, 300);
+        }
+
+        async function triggerCompilation() {
+    const title = document.getElementById('bookTitle').value.trim();
+    const searchTerm = document.getElementById('compileTag').value.trim();
+    const statusLabel = document.getElementById('status');
+
+    if (!title || !searchTerm) {
+        statusLabel.innerText = "Error: Title and filter concept are required.";
+        return;
+    }
+
+    statusLabel.innerText = "Compiling manuscript from vault shards...";
+
+    try {
+        const response = await fetch('/api/compile', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title, search_term: searchTerm })
+        });
+
+        const data = await response.json();
+        if (response.ok) {
+            statusLabel.innerText = `Success: Saved to ${data.file_saved} (${data.chapters_compiled} chapters)`;
+        } else {
+            statusLabel.innerText = `Compilation failed: ${data}`;
+        }
+    } catch (error) {
+        statusLabel.innerText = "Compiler network pipeline breakdown.";
+    }
+}
+    </script>
+</body>
+</html>
